@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مافيا أونلاين | 8 لاعبين</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div class="app-container">
+
+    <!-- 1. الشاشة الرئيسية -->
+    <section id="home-screen" class="screen active">
+      <div class="card hero-card">
+        <div class="badge">8 لاعبين • أونلاين مجاناً</div>
+        <h1 class="game-title">🕵️ مافيا أونلاين</h1>
+        <p class="subtitle">خداع، نقاش، وتصويت — هل تستطيع كشف الخائن قبل أن يُقضى عليكم؟</p>
+
+        <div class="form-group">
+          <label for="player-name">اسمك داخل اللعبة</label>
+          <input id="player-name" type="text" maxlength="18" placeholder="مثال: وليد" autocomplete="off" />
+        </div>
+
+        <button id="create-room-btn" class="btn btn-primary btn-block">إنشاء غرفة جديدة</button>
+
+        <div class="divider"><span>أو</span></div>
+
+        <div class="join-row">
+          <input id="room-code-input" type="text" maxlength="6" placeholder="كود الغرفة (مثال: A7K2M9)" autocomplete="off" />
+          <button id="join-room-btn" class="btn btn-secondary">انضمام</button>
+        </div>
+
+        <p id="home-error" class="error-text hidden"></p>
+
+        <!-- شرح الأدوار في القائمة الرئيسية قبل دخول اللعبة -->
+        <div class="roles-guide">
+          <h3 class="roles-guide-title">📜 شرح الأدوار (8 لاعبين)</h3>
+          <div class="roles-guide-grid">
+            <div class="role-guide-item">
+              <span class="role-guide-icon">🔪</span>
+              <div>
+                <strong>المافيا (2)</strong>
+                <p>يقتلون لاعباً كل ليلة ويتعاونون سراً للسيطرة.</p>
+              </div>
+            </div>
+            <div class="role-guide-item">
+              <span class="role-guide-icon">🩺</span>
+              <div>
+                <strong>الطبيب (1)</strong>
+                <p>يحمي لاعباً واحداً كل ليلة من القتل (دون كشف هويته).</p>
+              </div>
+            </div>
+            <div class="role-guide-item">
+              <span class="role-guide-icon">🔮</span>
+              <div>
+                <strong>الشيخ (1)</strong>
+                <p>يكشف دور لاعب واحد سراً في كل ليلة.</p>
+              </div>
+            </div>
+            <div class="role-guide-item">
+              <span class="role-guide-icon">🃏</span>
+              <div>
+                <strong>الجوكر (1)</strong>
+                <p>يقلب دورَين بين لاعبين اثنين لتلك الليلة فقط!</p>
+              </div>
+            </div>
+            <div class="role-guide-item">
+              <span class="role-guide-icon">🧑</span>
+              <div>
+                <strong>المواطن (3)</strong>
+                <p>بدون قدرة ليلية، قوتهم في النقاش والتصويت.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. غرفة الانتظار (Lobby) -->
+    <section id="lobby-screen" class="screen">
+      <div class="card lobby-card">
+        <div class="lobby-header">
+          <div>
+            <span class="label-sm">كود الغرفة</span>
+            <div class="room-code-box">
+              <strong id="lobby-room-code">------</strong>
+              <button id="copy-code-btn" class="btn-icon" title="نسخ الكود">📋</button>
+            </div>
+          </div>
+          <div class="players-counter">
+            <span id="lobby-count">0</span> / 8 لاعبين
+          </div>
+        </div>
+
+        <ul id="lobby-players-list" class="players-grid"></ul>
+
+        <div class="lobby-actions">
+          <button id="ready-btn" class="btn btn-primary">أنا مستعد ✅</button>
+          <button id="start-game-btn" class="btn btn-accent hidden">ابدأ الجولة الآن 🚀</button>
+          <button id="leave-lobby-btn" class="btn btn-ghost">مغادرة</button>
+        </div>
+        <p id="lobby-status" class="status-hint">في انتظار انضمام اللاعبين واستعدادهم...</p>
+      </div>
+    </section>
+
+    <!-- 3. شاشة اللعب الرئيسية -->
+    <section id="game-screen" class="screen">
+      <header class="game-topbar">
+        <div class="phase-info">
+          <span id="phase-badge" class="phase-badge day">☀️ اليوم 1 - التعارف</span>
+          <span id="alive-count" class="alive-pill">الأحياء: 8</span>
+        </div>
+
+        <div class="timer-box">
+          <span class="timer-label">الوقت المتبقي</span>
+          <strong id="game-timer">10:00</strong>
+        </div>
+
+        <div class="my-role-pill" id="my-role-card" title="دورك السري (لا تخبر به أحداً)">
+          <span class="role-icon" id="my-role-icon">🎭</span>
+          <span id="my-role-name">جاري التوزيع...</span>
+        </div>
+      </header>
+
+      <main class="game-layout">
+        <aside class="panel players-panel">
+          <h3 class="panel-title">اللاعبون</h3>
+          <ul id="game-players-list" class="game-players-list"></ul>
+        </aside>
+
+        <section class="panel chat-panel">
+          <div class="chat-header">
+            <h3 class="panel-title">💬 غرفة النقاش</h3>
+            <span id="chat-mode-hint" class="chat-hint">مفتوح للجميع</span>
+          </div>
+
+          <div id="chat-messages" class="chat-messages"></div>
+
+          <form id="chat-form" class="chat-form">
+            <input
+              id="chat-input"
+              type="text"
+              maxlength="220"
+              placeholder="اكتب رسالتك أو اتهامك هنا..."
+              autocomplete="off"
+            />
+            <button id="chat-send-btn" type="submit" class="btn btn-primary">إرسال</button>
+          </form>
+        </section>
+
+        <aside class="panel action-panel">
+          <h3 class="panel-title" id="action-panel-title">⚡ الإجراءات</h3>
+
+          <div id="day-controls" class="control-stack">
+            <button id="skip-day-btn" class="btn btn-secondary btn-block">
+              تخطي إلى الليل (<span id="skip-votes-count">0</span>/5)
+            </button>
+            <button id="request-vote-btn" class="btn btn-warning btn-block">
+              طلب تفعيل التصويت (<span id="vote-req-count">0</span>/5)
+            </button>
+          </div>
+
+          <div id="voting-box" class="action-box hidden">
+            <p class="box-desc">تم تفعيل التصويت! اختر لاعباً لطرده (تبقى هويته سرية):</p>
+            <div id="voting-targets" class="target-list"></div>
+            <button id="finalize-vote-btn" class="btn btn-accent btn-block hidden" style="margin-top: 10px;">
+              اعتماد نتيجة التصويت ⚖️
+            </button>
+          </div>
+
+          <div id="night-box" class="action-box hidden">
+            <p id="night-role-instruction" class="box-desc"></p>
+            <div id="night-targets" class="target-list"></div>
+            <p id="night-result-hint" class="result-hint hidden"></p>
+          </div>
+
+          <div id="dead-box" class="action-box hidden">
+            <p class="dead-notice">💀 تم إخراجك من الجولة. يمكنك متابعة النقاش كمراقب دون التأثير على التصويت.</p>
+          </div>
+        </aside>
+      </main>
+    </section>
+
+    <!-- 4. نافذة إعلان النتيجة / نهاية اللعبة -->
+    <div id="modal-overlay" class="modal-overlay hidden">
+      <div class="card modal-card">
+        <div id="modal-icon" class="modal-icon">🏆</div>
+        <h2 id="modal-title">انتهت اللعبة</h2>
+        <p id="modal-message" class="modal-message"></p>
+        <div id="modal-roles-summary" class="roles-summary"></div>
+        <button id="modal-close-btn" class="btn btn-primary btn-block">حسناً</button>
+      </div>
+    </div>
+
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
