@@ -8,35 +8,42 @@ export const ROLES = {
   JOKER: "joker",
 };
 
+export const CARD_BACK_IMAGE = "assets/cards/card-back.jpg";
+
 export const ROLE_META = {
   [ROLES.MAFIA]: {
     name: "مافيا",
     icon: "🔪",
     team: "mafia",
+    image: "assets/cards/mafia.jpg",
     description: "اختر لاعباً لقتله في الليل وتعاون مع زملائك.",
   },
   [ROLES.DOCTOR]: {
     name: "طبيب",
     icon: "🩺",
     team: "citizens",
+    image: "assets/cards/doctor.jpg",
     description: "اختر لاعباً لحمايته من القتل في هذه الليلة.",
   },
   [ROLES.ELDER]: {
     name: "شيخ",
     icon: "🔮",
     team: "citizens",
+    image: "assets/cards/elder.jpg",
     description: "اكشف دور لاعب واحد سراً في هذه الليلة.",
   },
   [ROLES.JOKER]: {
     name: "جوكر",
     icon: "🃏",
     team: "citizens",
+    image: "assets/cards/joker.jpg",
     description: "اختر لاعبين لقلب أدوارهما لهذه الليلة فقط.",
   },
   [ROLES.CITIZEN]: {
     name: "مواطن",
     icon: "🧑",
     team: "citizens",
+    image: "assets/cards/citizen.jpg",
     description: "ليس لديك قدرة ليلية؛ ناقش واكشف المافيا في النهار.",
   },
 };
@@ -91,26 +98,31 @@ export function assignRoles(playerIds) {
  */
 export function getEffectiveNightRoles(players, nightActions = {}) {
   const effectiveRoles = {};
-  Object.entries(players).forEach(([id, p]) => {
-    effectiveRoles[id] = p.role;
+  let jokerApplied = false;
+  let swappedPair = null;
+
+  Object.entries(players || {}).forEach(([id, p]) => {
+    effectiveRoles[id] = p?.role || ROLES.CITIZEN;
   });
 
-  const jokerSwap = nightActions.jokerSwap;
+  const jokerSwap = nightActions?.jokerSwap;
   if (
     jokerSwap &&
     Array.isArray(jokerSwap.pair) &&
     jokerSwap.pair.length === 2
   ) {
     const [a, b] = jokerSwap.pair;
-    const playerA = players[a];
-    const playerB = players[b];
-    if (playerA?.alive && playerB?.alive && a !== b) {
+    const playerA = players?.[a];
+    const playerB = players?.[b];
+    if (playerA?.alive && playerB?.alive && a && b && a !== b) {
       effectiveRoles[a] = playerB.role;
       effectiveRoles[b] = playerA.role;
+      jokerApplied = true;
+      swappedPair = [a, b];
     }
   }
 
-  return effectiveRoles;
+  return { effectiveRoles, jokerApplied, swappedPair };
 }
 
 /**
@@ -120,7 +132,7 @@ function resolveMafiaTarget(mafiaVotes = {}, players = {}) {
   const tally = {};
   let latestTarget = null;
 
-  Object.entries(mafiaVotes).forEach(([voterId, targetId]) => {
+  Object.entries(mafiaVotes || {}).forEach(([voterId, targetId]) => {
     if (!players[voterId]?.alive || !players[targetId]?.alive) return;
     tally[targetId] = (tally[targetId] || 0) + 1;
     latestTarget = targetId;
@@ -144,17 +156,21 @@ function resolveMafiaTarget(mafiaVotes = {}, players = {}) {
  * - لا يتم كشف هوية الطبيب أبداً
  */
 export function resolveNightActions(players, nightActions = {}) {
-  const effectiveRoles = getEffectiveNightRoles(players, nightActions);
+  const safePlayers = players || {};
+  const { effectiveRoles, jokerApplied, swappedPair } = getEffectiveNightRoles(
+    safePlayers,
+    nightActions
+  );
 
   const mafiaVotes = {};
   let doctorTarget = null;
   const elderInspections = {};
 
-  Object.entries(players).forEach(([actorId, p]) => {
-    if (!p.alive) return;
+  Object.entries(safePlayers).forEach(([actorId, p]) => {
+    if (!p?.alive) return;
     const effRole = effectiveRoles[actorId];
-    const rawAction = nightActions.byActor?.[actorId];
-    if (!rawAction) return;
+    const rawAction = nightActions?.byActor?.[actorId];
+    if (!rawAction || !safePlayers[rawAction]?.alive) return;
 
     if (effRole === ROLES.MAFIA) {
       mafiaVotes[actorId] = rawAction;
@@ -163,28 +179,30 @@ export function resolveNightActions(players, nightActions = {}) {
     } else if (effRole === ROLES.ELDER) {
       elderInspections[actorId] = {
         targetId: rawAction,
-        revealedRole: effectiveRoles[rawAction] || players[rawAction]?.role,
+        revealedRole: effectiveRoles[rawAction] || safePlayers[rawAction]?.role,
       };
     }
   });
 
-  const killTarget = resolveMafiaTarget(mafiaVotes, players);
+  const killTarget = resolveMafiaTarget(mafiaVotes, safePlayers);
   let killedPlayerId = null;
   let protectedPlayerId = null;
   let announcement = "مرّ الليل بهدوء ولم يُصب أحد.";
 
   if (killTarget && doctorTarget === killTarget) {
     protectedPlayerId = killTarget;
-    const name = players[killTarget]?.name || "لاعب";
+    const name = safePlayers[killTarget]?.name || "لاعب";
     announcement = `🛡️ تم حماية اللاعب (${name}) هذه الليلة!`;
-  } else if (killTarget && players[killTarget]?.alive) {
+  } else if (killTarget && safePlayers[killTarget]?.alive) {
     killedPlayerId = killTarget;
-    const name = players[killTarget]?.name || "لاعب";
+    const name = safePlayers[killTarget]?.name || "لاعب";
     announcement = `🩸 تم قتل اللاعب (${name}) خلال الليل.`;
   }
 
   return {
     effectiveRoles,
+    jokerApplied,
+    swappedPair,
     killedPlayerId,
     protectedPlayerId,
     elderInspections,
@@ -196,9 +214,11 @@ export function resolveNightActions(players, nightActions = {}) {
  * فرز أصوات النهار وإخراج صاحب أعلى الأصوات (بدون كشف هويته)
  */
 export function resolveDayVotes(players, dayVotes = {}) {
+  const safePlayers = players || {};
   const tally = {};
-  Object.entries(dayVotes).forEach(([voterId, targetId]) => {
-    if (!players[voterId]?.alive || !players[targetId]?.alive) return;
+
+  Object.entries(dayVotes || {}).forEach(([voterId, targetId]) => {
+    if (!safePlayers[voterId]?.alive || !safePlayers[targetId]?.alive) return;
     tally[targetId] = (tally[targetId] || 0) + 1;
   });
 
@@ -223,7 +243,7 @@ export function resolveDayVotes(players, dayVotes = {}) {
     };
   }
 
-  const name = players[topTarget]?.name || "لاعب";
+  const name = safePlayers[topTarget]?.name || "لاعب";
   return {
     expelledPlayerId: topTarget,
     announcement: `🚪 تم طرد اللاعب (${name}) بتصويت الأغلبية (هويته تبقى سرية).`,
@@ -236,7 +256,7 @@ export function resolveDayVotes(players, dayVotes = {}) {
  * - فوز المافيا: تساوي أو تفوق عدد المافيا مع باقي الأحياء
  */
 export function checkWinCondition(players) {
-  const alivePlayers = Object.values(players).filter((p) => p.alive);
+  const alivePlayers = Object.values(players || {}).filter((p) => p?.alive);
   const aliveMafia = alivePlayers.filter((p) => p.role === ROLES.MAFIA).length;
   const aliveOthers = alivePlayers.length - aliveMafia;
 
@@ -260,13 +280,17 @@ export function checkWinCondition(players) {
 }
 
 export function hasReachedThreshold(votesMap = {}, players = {}, threshold = 5) {
-  const aliveCount = Object.values(players).filter((p) => p.alive).length;
+  const aliveCount = Object.values(players || {}).filter((p) => p?.alive).length;
   const effectiveThreshold = Math.min(threshold, Math.max(1, aliveCount));
 
   let validVotes = 0;
-  Object.keys(votesMap).forEach((voterId) => {
+  Object.keys(votesMap || {}).forEach((voterId) => {
     if (players[voterId]?.alive) validVotes += 1;
   });
 
-  return { count: validVotes, threshold: effectiveThreshold, reached: validVotes >= effectiveThreshold };
+  return {
+    count: validVotes,
+    threshold: effectiveThreshold,
+    reached: validVotes >= effectiveThreshold,
+  };
 }

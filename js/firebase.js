@@ -9,6 +9,7 @@ import {
   remove,
   onValue,
   onDisconnect,
+  serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const firebaseConfig = {
@@ -25,7 +26,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const db = getDatabase(app);
 
-export { ref, set, get, update, push, remove, onValue, onDisconnect };
+export { ref, set, get, update, push, remove, onValue, onDisconnect, serverTimestamp };
 
 export function generateRoomCode(length = 6) {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

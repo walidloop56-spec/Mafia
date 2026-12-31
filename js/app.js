@@ -15,6 +15,7 @@ import {
 import {
   ROLES,
   ROLE_META,
+  CARD_BACK_IMAGE,
   TIMINGS,
   assignRoles,
   resolveNightActions,
@@ -24,6 +25,7 @@ import {
 } from "./game-rules.js";
 
 const MAX_PLAYERS = 8;
+const REVEAL_TIMEOUT_SECONDS = 45;
 const playerId = getOrCreatePlayerId();
 
 let currentRoomCode = null;
@@ -31,12 +33,15 @@ let roomUnsubscribe = null;
 let timerInterval = null;
 let latestRoom = null;
 let jokerSelection = [];
+let selectedCardSlot = null;
+let pendingJoinCode = null;
 let lastHandledPhaseKey = null;
 
 // عناصر الواجهة
 const screens = {
   home: document.getElementById("home-screen"),
   lobby: document.getElementById("lobby-screen"),
+  reveal: document.getElementById("card-reveal-screen"),
   game: document.getElementById("game-screen"),
 };
 
@@ -55,6 +60,10 @@ const el = {
   startGameBtn: document.getElementById("start-game-btn"),
   leaveLobbyBtn: document.getElementById("leave-lobby-btn"),
   lobbyStatus: document.getElementById("lobby-status"),
+
+  cardsDeck: document.getElementById("cards-deck"),
+  revealStatus: document.getElementById("reveal-status"),
+  confirmRoleBtn: document.getElementById("confirm-role-btn"),
 
   phaseBadge: document.getElementById("phase-badge"),
   aliveCount: document.getElementById("alive-count"),
@@ -86,17 +95,24 @@ const el = {
 
   deadBox: document.getElementById("dead-box"),
 
+  joinNameModal: document.getElementById("join-name-modal"),
+  joinModalCode: document.getElementById("join-modal-code"),
+  joinModalNameInput: document.getElementById("join-modal-name-input"),
+  confirmJoinNameBtn: document.getElementById("confirm-join-name-btn"),
+  cancelJoinNameBtn: document.getElementById("cancel-join-name-btn"),
+
   modalOverlay: document.getElementById("modal-overlay"),
   modalIcon: document.getElementById("modal-icon"),
   modalTitle: document.getElementById("modal-title"),
   modalMessage: document.getElementById("modal-message"),
   modalRolesSummary: document.getElementById("modal-roles-summary"),
+  playAgainBtn: document.getElementById("play-again-btn"),
   modalCloseBtn: document.getElementById("modal-close-btn"),
 };
 
 function showScreen(name) {
   Object.values(screens).forEach((s) => s.classList.remove("active"));
-  screens[name].classList.add("active");
+  screens[name]?.classList.add("active");
 }
 
 function showHomeError(msg) {
@@ -104,8 +120,8 @@ function showHomeError(msg) {
   el.homeError.classList.remove("hidden");
 }
 
-function getPlayerName() {
-  return (el.playerName.value || "").trim() || "لاعب";
+function getPlayerName(overrideName = "") {
+  return (overrideName || el.playerName.value || "").trim();
 }
 
 function formatTime(sec) {
@@ -131,14 +147,16 @@ async function sendSystemMessage(text) {
 // إنشاء غرفة
 el.createRoomBtn.addEventListener("click", async () => {
   el.homeError.classList.add("hidden");
-  const name = getPlayerName();
+  const name = getPlayerName() || "لاعب";
+  el.playerName.value = name;
+
   const code = generateRoomCode();
   const rRef = ref(db, `rooms/${code}`);
 
   await set(rRef, {
     code,
     hostId: playerId,
-    status: "lobby", // lobby | playing | finished
+    status: "lobby", // lobby | revealing | playing | finished
     round: 1,
     phase: "day1", // day1 | night | day
     phaseEndsAt: null,
@@ -148,6 +166,7 @@ el.createRoomBtn.addEventListener("click", async () => {
     dayVotes: {},
     nightActions: { byActor: {}, jokerSwap: null },
     elderResults: {},
+    cardReveals: {},
     winner: null,
     players: {
       [playerId]: {
@@ -164,7 +183,7 @@ el.createRoomBtn.addEventListener("click", async () => {
   attachRoom(code);
 });
 
-// الانضمام لغرفة
+// الانضمام لغرفة (مع طلب الاسم إذا كان فارغاً)
 el.joinRoomBtn.addEventListener("click", async () => {
   el.homeError.classList.add("hidden");
   const code = (el.roomCodeInput.value || "").trim().toUpperCase();
@@ -180,17 +199,57 @@ el.joinRoomBtn.addEventListener("click", async () => {
     return showHomeError("الغرفة ممتلئة (الحد الأقصى 8 لاعبين).");
   }
 
+  const typedName = getPlayerName();
+  if (!typedName && !exists) {
+    pendingJoinCode = code;
+    el.joinModalCode.textContent = code;
+    el.joinModalNameInput.value = players[playerId]?.name || "";
+    el.joinNameModal.classList.remove("hidden");
+    el.joinModalNameInput.focus();
+    return;
+  }
+
+  await joinRoomWithName(code, typedName || players[playerId]?.name || "لاعب", room);
+});
+
+el.confirmJoinNameBtn.addEventListener("click", async () => {
+  const name = (el.joinModalNameInput.value || "").trim();
+  if (!name) {
+    el.joinModalNameInput.focus();
+    return;
+  }
+  const code = pendingJoinCode;
+  pendingJoinCode = null;
+  el.joinNameModal.classList.add("hidden");
+  el.playerName.value = name;
+
+  if (!code) return;
+  const snap = await get(ref(db, `rooms/${code}`));
+  if (!snap.exists()) return showHomeError("الغرفة غير موجودة.");
+  await joinRoomWithName(code, name, snap.val());
+});
+
+el.cancelJoinNameBtn.addEventListener("click", () => {
+  pendingJoinCode = null;
+  el.joinNameModal.classList.add("hidden");
+});
+
+async function joinRoomWithName(code, name, room) {
+  const players = room.players || {};
+  const existing = players[playerId];
+  const isPlaying = room.status === "playing" || room.status === "revealing";
+
   await set(ref(db, `rooms/${code}/players/${playerId}`), {
     id: playerId,
-    name: getPlayerName(),
-    ready: false,
-    alive: true,
-    role: players[playerId]?.role || null,
-    joinedAt: players[playerId]?.joinedAt || Date.now(),
+    name,
+    ready: isPlaying ? Boolean(existing?.ready) : false,
+    alive: isPlaying ? Boolean(existing?.alive ?? true) : true,
+    role: isPlaying ? existing?.role || null : null,
+    joinedAt: existing?.joinedAt || Date.now(),
   });
 
   attachRoom(code);
-});
+}
 
 function attachRoom(code) {
   currentRoomCode = code;
@@ -200,15 +259,36 @@ function attachRoom(code) {
   onDisconnect(pRef).remove();
 
   const rRef = roomRef();
-  roomUnsubscribe = onValue(rRef, (snap) => {
+  roomUnsubscribe = onValue(rRef, async (snap) => {
     if (!snap.exists()) {
       detachRoom();
       showScreen("home");
       return;
     }
-    latestRoom = snap.val();
+    const room = snap.val();
+    latestRoom = room;
+
+    // نقل المضيف تلقائياً إذا غادر
+    await ensureHostOwnership(room);
+
     renderRoom(latestRoom);
   });
+}
+
+async function ensureHostOwnership(room) {
+  const players = room.players || {};
+  const ids = Object.keys(players);
+  if (ids.length === 0) return;
+
+  if (!room.hostId || !players[room.hostId]) {
+    const sorted = [...ids].sort(
+      (a, b) => (players[a]?.joinedAt || 0) - (players[b]?.joinedAt || 0)
+    );
+    const nextHostId = sorted[0];
+    if (nextHostId === playerId) {
+      await update(roomRef(), { hostId: nextHostId });
+    }
+  }
 }
 
 function detachRoom() {
@@ -222,6 +302,8 @@ function detachRoom() {
   }
   currentRoomCode = null;
   latestRoom = null;
+  jokerSelection = [];
+  selectedCardSlot = null;
   lastHandledPhaseKey = null;
 }
 
@@ -245,6 +327,7 @@ el.readyBtn.addEventListener("click", async () => {
   await update(roomRef(`players/${playerId}`), { ready: !currentReady });
 });
 
+// بدء الجولة -> الانتقال لشاشة سحب وقلب البطاقات
 el.startGameBtn.addEventListener("click", async () => {
   if (!latestRoom || latestRoom.hostId !== playerId) return;
   const players = latestRoom.players || {};
@@ -253,16 +336,18 @@ el.startGameBtn.addEventListener("click", async () => {
 
   const assignments = assignRoles(ids);
   const updates = {
-    status: "playing",
+    status: "revealing",
     round: 1,
     phase: "day1",
-    phaseEndsAt: Date.now() + TIMINGS.DAY_SECONDS * 1000,
+    phaseEndsAt: Date.now() + REVEAL_TIMEOUT_SECONDS * 1000,
     votingUnlocked: false,
     skipVotes: {},
     voteRequests: {},
     dayVotes: {},
     nightActions: { byActor: {}, jokerSwap: null },
-    elderResults: {},
+    elderResults: null,
+    cardReveals: {},
+    chat: null,
     winner: null,
   };
 
@@ -271,9 +356,32 @@ el.startGameBtn.addEventListener("click", async () => {
     updates[`players/${id}/alive`] = true;
   });
 
+  selectedCardSlot = null;
+  jokerSelection = [];
   lastHandledPhaseKey = null;
+
   await update(roomRef(), updates);
-  await sendSystemMessage("☀️ بدأ اليوم الأول (التعارف). أمامكم 10 دقائق للنقاش، أو 5 أصوات لتخطي اليوم.");
+  await sendSystemMessage("🃏 تم توزيع البطاقات! اقلب بطاقتك لمعرفة دورك السري.");
+});
+
+// قلب البطاقة في شاشة السحب
+el.cardsDeck.querySelectorAll(".role-card-slot").forEach((slotBtn) => {
+  slotBtn.addEventListener("click", () => {
+    if (!latestRoom || latestRoom.status !== "revealing") return;
+    if (selectedCardSlot !== null) return; // سحب بطاقة واحدة فقط
+
+    const slotIndex = Number(slotBtn.dataset.slot);
+    selectedCardSlot = slotIndex;
+    renderCardReveal(latestRoom);
+  });
+});
+
+// تأكيد معرفة الدور والدخول للجولة
+el.confirmRoleBtn.addEventListener("click", async () => {
+  if (!latestRoom || !currentRoomCode || selectedCardSlot === null) return;
+  await set(roomRef(`cardReveals/${playerId}`), true);
+  el.confirmRoleBtn.disabled = true;
+  el.revealStatus.textContent = "تم تسجيل جاهزيتك ✅ بانتظار باقي اللاعبين...";
 });
 
 // الشات
@@ -325,10 +433,50 @@ el.finalizeVoteBtn.addEventListener("click", async () => {
   }
 });
 
+// إعادة اللعب (العودة للوبي)
+el.playAgainBtn.addEventListener("click", async () => {
+  if (!latestRoom || !currentRoomCode) return;
+  const players = latestRoom.players || {};
+  const updates = {
+    status: "lobby",
+    phase: "day1",
+    phaseEndsAt: null,
+    votingUnlocked: false,
+    skipVotes: {},
+    voteRequests: {},
+    dayVotes: {},
+    nightActions: { byActor: {}, jokerSwap: null },
+    elderResults: null,
+    cardReveals: {},
+    winner: null,
+  };
+  Object.keys(players).forEach((id) => {
+    updates[`players/${id}/ready`] = false;
+    updates[`players/${id}/alive`] = true;
+    updates[`players/${id}/role`] = null;
+  });
+
+  selectedCardSlot = null;
+  jokerSelection = [];
+  lastHandledPhaseKey = null;
+  el.modalOverlay.classList.add("hidden");
+
+  if (latestRoom.hostId === playerId) {
+    await update(roomRef(), updates);
+  }
+});
+
 function renderRoom(room) {
   if (room.status === "lobby") {
     showScreen("lobby");
     renderLobby(room);
+    return;
+  }
+
+  if (room.status === "revealing") {
+    showScreen("reveal");
+    renderCardReveal(room);
+    ensureHostTimer(room);
     return;
   }
 
@@ -359,6 +507,49 @@ function renderLobby(room) {
   el.lobbyStatus.textContent = allReady
     ? "الجميع مستعد! يمكن للمضيف بدء الجولة الآن."
     : `بانتظار جاهزية اللاعبين (الحد الأقصى ${MAX_PLAYERS}).`;
+}
+
+function renderCardReveal(room) {
+  const me = room.players?.[playerId];
+  const role = me?.role || ROLES.CITIZEN;
+  const meta = ROLE_META[role] || ROLE_META[ROLES.CITIZEN];
+  const reveals = room.cardReveals || {};
+  const totalPlayers = Object.keys(room.players || {}).length;
+  const revealedCount = Object.values(reveals).filter(Boolean).length;
+
+  const slots = el.cardsDeck.querySelectorAll(".role-card-slot");
+  slots.forEach((slotEl) => {
+    const idx = Number(slotEl.dataset.slot);
+    const backImg = slotEl.querySelector(".role-card-back img");
+    const frontImg = slotEl.querySelector(".reveal-role-img");
+    const labelEl = slotEl.querySelector(".reveal-role-label");
+
+    if (backImg) backImg.src = CARD_BACK_IMAGE;
+
+    const isChosen = selectedCardSlot === idx;
+    slotEl.classList.toggle("flipped", isChosen);
+    slotEl.classList.toggle("dimmed", selectedCardSlot !== null && !isChosen);
+    slotEl.disabled = selectedCardSlot !== null;
+
+    if (isChosen) {
+      if (frontImg) {
+        frontImg.src = meta.image;
+        frontImg.alt = `بطاقة ${meta.name}`;
+      }
+      if (labelEl) labelEl.textContent = `${meta.icon} ${meta.name}`;
+    }
+  });
+
+  const iConfirmed = Boolean(reveals[playerId]);
+  el.confirmRoleBtn.disabled = selectedCardSlot === null || iConfirmed;
+  el.confirmRoleBtn.textContent = iConfirmed
+    ? "تم تأكيد دورك ✅"
+    : "فهمت دوري — ابدأ الجولة 🚀";
+
+  el.revealStatus.textContent =
+    selectedCardSlot === null
+      ? "اضغط على إحدى البطاقات لقلبها وكشف دورك."
+      : `جاهزية اللاعبين: ${revealedCount} / ${totalPlayers}`;
 }
 
 function renderGame(room) {
@@ -485,6 +676,7 @@ function renderVotingTargets(room, players) {
     .forEach((target) => {
       const count = Object.entries(room.dayVotes || {}).filter(([, t]) => t === target.id).length;
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = `target-btn ${myVote === target.id ? "selected" : ""}`;
       btn.innerHTML = `<span>${escapeHtml(target.name)}</span><span>${count} صوت</span>`;
       btn.addEventListener("click", async () => {
@@ -509,12 +701,15 @@ function renderNightControls(room, me) {
 
   if (role === ROLES.JOKER) {
     const currentSwap = room.nightActions?.jokerSwap?.pair || [];
+    const activePair = jokerSelection.length > 0 ? jokerSelection : currentSwap;
     el.nightInstruction.textContent = "🃏 اختر لاعبين اثنين لقلب أدوارهما لهذه الليلة فقط:";
+
     Object.values(players)
       .filter((p) => p.alive)
       .forEach((target) => {
-        const selected = jokerSelection.includes(target.id) || currentSwap.includes(target.id);
+        const selected = activePair.includes(target.id);
         const btn = document.createElement("button");
+        btn.type = "button";
         btn.className = `target-btn ${selected ? "selected" : ""}`;
         btn.textContent = escapeHtml(target.name);
         btn.addEventListener("click", async () => {
@@ -523,7 +718,7 @@ function renderNightControls(room, me) {
           } else {
             jokerSelection = [...jokerSelection.slice(-1), target.id];
           }
-          if (jokerSelection.length === 2) {
+          if (jokerSelection.length === 2 && jokerSelection[0] !== jokerSelection[1]) {
             await set(roomRef("nightActions/jokerSwap"), {
               by: playerId,
               pair: jokerSelection,
@@ -538,9 +733,15 @@ function renderNightControls(room, me) {
 
   const myChoice = room.nightActions?.byActor?.[playerId];
   Object.values(players)
-    .filter((p) => p.alive && (role === ROLES.DOCTOR || p.id !== playerId))
+    .filter((p) => {
+      if (!p.alive) return false;
+      if (role === ROLES.DOCTOR) return true;
+      if (role === ROLES.MAFIA) return p.id !== playerId && p.role !== ROLES.MAFIA;
+      return p.id !== playerId;
+    })
     .forEach((target) => {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = `target-btn ${myChoice === target.id ? "selected" : ""}`;
       btn.textContent = escapeHtml(target.name);
       btn.addEventListener("click", async () => {
@@ -573,6 +774,7 @@ function renderGameOverModal(room) {
     })
     .join("");
 
+  el.playAgainBtn.classList.toggle("hidden", room.hostId !== playerId);
   el.modalOverlay.classList.remove("hidden");
 }
 
@@ -585,20 +787,54 @@ function ensureHostTimer() {
   if (timerInterval) clearInterval(timerInterval);
 
   timerInterval = setInterval(async () => {
-    if (!latestRoom || latestRoom.status !== "playing") return;
-    const remaining = Math.max(0, Math.ceil(((latestRoom.phaseEndsAt || Date.now()) - Date.now()) / 1000));
+    if (!latestRoom || latestRoom.status === "finished") return;
+
+    const remaining = Math.max(
+      0,
+      Math.ceil(((latestRoom.phaseEndsAt || Date.now()) - Date.now()) / 1000)
+    );
     el.timer.textContent = formatTime(remaining);
 
     if (latestRoom.hostId !== playerId) return;
 
     const players = latestRoom.players || {};
-    const phaseKey = `${latestRoom.round}-${latestRoom.phase}`;
+    const ids = Object.keys(players);
+
+    // انتقال من شاشة قلب البطاقات إلى اليوم 1
+    if (latestRoom.status === "revealing") {
+      const reveals = latestRoom.cardReveals || {};
+      const allRevealed = ids.length >= 2 && ids.every((id) => Boolean(reveals[id]));
+      const revealKey = `reveal-${latestRoom.round}-${latestRoom.phaseEndsAt}`;
+      if (allRevealed || remaining <= 0) {
+        if (lastHandledPhaseKey === revealKey) return;
+        lastHandledPhaseKey = revealKey;
+        await update(roomRef(), {
+          status: "playing",
+          phase: "day1",
+          phaseEndsAt: Date.now() + TIMINGS.DAY_SECONDS * 1000,
+        });
+        await sendSystemMessage("☀️ بدأ اليوم الأول (التعارف). أمامكم 10 دقائق للنقاش، أو 5 أصوات لتخطي اليوم.");
+      }
+      return;
+    }
+
+    if (latestRoom.status !== "playing") return;
+
+    const phaseKey = `${latestRoom.round}-${latestRoom.phase}-${latestRoom.phaseEndsAt}`;
 
     if (latestRoom.phase === "day1" || latestRoom.phase === "day") {
-      const skipCheck = hasReachedThreshold(latestRoom.skipVotes || {}, players, TIMINGS.SKIP_THRESHOLD);
+      const skipCheck = hasReachedThreshold(
+        latestRoom.skipVotes || {},
+        players,
+        TIMINGS.SKIP_THRESHOLD
+      );
       const voteReq =
         latestRoom.phase === "day"
-          ? hasReachedThreshold(latestRoom.voteRequests || {}, players, TIMINGS.VOTE_UNLOCK_THRESHOLD)
+          ? hasReachedThreshold(
+              latestRoom.voteRequests || {},
+              players,
+              TIMINGS.VOTE_UNLOCK_THRESHOLD
+            )
           : { reached: false };
 
       if (latestRoom.phase === "day" && voteReq.reached && !latestRoom.votingUnlocked) {
@@ -715,5 +951,6 @@ function escapeHtml(str = "") {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
